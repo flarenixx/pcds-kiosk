@@ -1933,6 +1933,23 @@ a:hover {
 }
 
 /* ---------- Student search in the Manual Attendance form ---------- */
+.link-button {
+  font: inherit;
+  padding: 0;
+  color: var(--blue-600);
+  background: none;
+  border: 0;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.link-button:hover {
+  color: var(--blue-700);
+}
+.link-button:focus-visible {
+  outline: 2px solid var(--blue-600);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
 .student-results-status {
   min-height: 1.25rem;
   margin-top: 6px;
@@ -2065,6 +2082,7 @@ a:hover {
 .import-summary .is-zero dd { color: var(--muted); }
 .student-status-cell { white-space: nowrap; }
 .student-status-cell > span { display: inline-block; margin-right: 12px; }
+.deactivation-switch { margin-bottom: 16px; }
 .student-selection-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 0 0 12px 30px; }
 .student-deactivation-modal .field-select { display: flex; align-items: center; overflow-wrap: anywhere; white-space: normal; }
 .year-promoted { color: var(--blue-600); font-weight: 700; }
@@ -2873,8 +2891,6 @@ select.field-select[name="role"] { width: 100%; }
   .account-search { grid-column: 1 / -1; }
 }
 
-/* Category label (Faculty / Visitor) beside a name. The dot carries the colour;
-   the text stays in the normal ink. */
 .cat-badge {
   display: inline-flex;
   align-items: center;
@@ -2904,6 +2920,33 @@ select.field-select[name="role"] { width: 100%; }
 .cat-visitor::before {
   background: var(--series-4);
 }
+.visitor-no {
+  color: var(--blue-600);
+  font-variant-numeric: tabular-nums;
+}
 .entry-category-pick {
   margin-bottom: 12px;
 }
+.entry-category-pick .seg {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  width: 100%;
+}
+.entry-category-pick .seg-btn {
+  min-width: 0;
+  padding-inline: 8px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.avatar { display: inline-block; flex: none; overflow: hidden; border-radius: 50%; background: #d6e0ea; vertical-align: middle; }
+.avatar img, .avatar .avatar-silhouette { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center top; }
+.student-name-btn { display: inline-flex; align-items: center; gap: 10px; }
+.photo-field { grid-column: 1 / -1; }
+.photo-field-label { display: block; margin-bottom: 8px; font-size: 0.875rem; font-weight: 600; }
+.photo-field-body { display: flex; align-items: center; gap: 16px; }
+.photo-field-controls { min-width: 0; }
+.photo-field-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.photo-field-rules { margin: 6px 0 0; font-size: 0.8125rem; }
+.photo-field-error { margin: 6px 0 0; font-size: 0.875rem; font-weight: 600; color: var(--danger); }

@@ -5,6 +5,7 @@ import cookieParser from 'cookie-parser';
 import { config } from './config.js';
 import { pool } from './db.js';
 import { purgeExpiredSessions } from './sessions.js';
+import { closeStaleAnonymousVisits } from './attendance.js';
 import { apiLimiter } from './middleware/rateLimit.js';
 import { requireCustomHeader } from './middleware/auth.js';
 import authRoutes from './routes/auth.js';
@@ -15,6 +16,7 @@ import studentRoutes from './routes/students.js';
 import { peopleRouter } from './routes/people.js';
 import auditLogRoutes from './routes/auditLogs.js';
 import { ensureSchema } from './migrate.js';
+import { servePhoto } from './photos.js';
 import { loadLibraryHours } from './libraryHours.js';
 import settingsRoutes from './routes/settings.js';
 import accountRoutes from './routes/accounts.js';
@@ -42,6 +44,7 @@ app.use(
 // path keeps the small one.
 const bulkJson = express.json({ limit: '10mb' });
 app.use('/api/students/import', bulkJson);
+app.use('/api/faculty/import', bulkJson);
 app.use('/api/students/deactivate', bulkJson);
 app.use('/api/students/reactivate', bulkJson);
 // An export can carry a long list of chosen programs, so it gets a larger body limit.
@@ -53,6 +56,8 @@ app.get('/api/health', (req, res) => res.set('Cache-Control', 'no-store').json({
 
 // Live-update stream: one long-lived connection per open screen, so it sits
 // outside the per-request rate limiter.
+app.get('/api/photos/:file', servePhoto);
+
 app.use('/api/events', eventRoutes);
 app.use('/api/kiosk/events', kioskStreamRouter);
 
@@ -109,6 +114,11 @@ const cleanup = setInterval(() => {
   purgeExpiredSessions().catch((err) => console.error('Session cleanup failed:', err.message));
 }, 60 * 60 * 1000);
 cleanup.unref();
+
+const closeVisitors = () => closeStaleAnonymousVisits().catch((err) => console.error('Visitor cleanup failed:', err.message));
+closeVisitors();
+const visitorSweep = setInterval(closeVisitors, 15 * 60 * 1000);
+visitorSweep.unref();
 
 const shutdown = () => {
   closeAllClients();

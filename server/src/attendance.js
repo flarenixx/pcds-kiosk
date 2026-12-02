@@ -1,4 +1,5 @@
 import { config } from './config.js';
+import { query } from './db.js';
 import { CATEGORIES } from './people.js';
 
 // Shared rules for attendance visits (one row per visit: time_in, time_out).
@@ -46,4 +47,46 @@ export async function findOpenVisit(tx, category, personId) {
     [personId]
   );
   return rows[0];
+}
+
+export async function registerCard(rfid) {
+  await query('INSERT IGNORE INTO visitor_cards (rfid_number) VALUES (?)', [rfid]);
+}
+
+export async function lockCard(tx, rfid) {
+  await tx.query('SELECT rfid_number FROM visitor_cards WHERE rfid_number = ? FOR UPDATE', [rfid]);
+}
+
+export async function nextVisitorNumber(tx) {
+  await tx.query('UPDATE visitor_sequence SET last_no = LAST_INSERT_ID(last_no + 1) WHERE id = 1');
+  const [row] = await tx.query('SELECT LAST_INSERT_ID() AS n');
+  return Number(row.n);
+}
+
+export async function visitorNumberForCard(tx, rfid) {
+  const [card] = await tx.query('SELECT visitor_no FROM visitor_cards WHERE rfid_number = ? FOR UPDATE', [rfid]);
+  if (card && card.visitor_no) return Number(card.visitor_no);
+  const [known] = await tx.query(
+    'SELECT visitor_no FROM visitor_attendance WHERE visitor_data_id IS NULL AND rfid_number = ? AND visitor_no IS NOT NULL ORDER BY id LIMIT 1',
+    [rfid]
+  );
+  const number = known ? Number(known.visitor_no) : await nextVisitorNumber(tx);
+  await tx.query('UPDATE visitor_cards SET visitor_no = ? WHERE rfid_number = ?', [number, rfid]);
+  return number;
+}
+
+export async function closeStaleCardVisits(tx, rfid, nowMs = Date.now()) {
+  await tx.query(
+    `UPDATE visitor_attendance SET time_out = ${closingTimeSql('time_in')}
+      WHERE visitor_data_id IS NULL AND rfid_number = ? AND time_out IS NULL AND time_in < ?`,
+    [rfid, startOfLocalDay(nowMs)]
+  );
+}
+
+export async function closeStaleAnonymousVisits(run = query, nowMs = Date.now()) {
+  await run(
+    `UPDATE visitor_attendance SET time_out = ${closingTimeSql('time_in')}
+      WHERE visitor_data_id IS NULL AND time_out IS NULL AND time_in < ?`,
+    [startOfLocalDay(nowMs)]
+  );
 }

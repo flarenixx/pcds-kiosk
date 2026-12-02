@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useId, useState } from 'react';
 import { api } from '../api.js';
 import { Field } from './Field.jsx';
-import { showSuccessToast } from '../toast.js';
+import { showErrorToast, showSuccessToast } from '../toast.js';
+import Avatar from './Avatar.jsx';
+import PhotoField from './PhotoField.jsx';
+import { NO_PHOTO_CHANGE, syncPhoto } from '../profilePhoto.js';
 import Modal from './Modal.jsx';
 import IconButton from './IconButton.jsx';
+import FacultyImport from './FacultyImport.jsx';
 import { confirmDelete } from '../confirm.js';
 
 // Faculty and visitor records: add one, then find, edit, deactivate or delete them.
@@ -44,7 +48,7 @@ const KINDS = {
     groupLabel: 'Affiliation',
     groupAll: 'All affiliations',
     empty: { rfidNumber: '', fullName: '', affiliation: '', gender: '' },
-    intro: 'Register a visitor once; a Visitor ID (VIS-00001, …) is given automatically. A visitor pass card is optional.',
+    intro: 'Visitors do not need to be registered: a card the system does not know is recorded as a Visitor automatically. Register a visitor only to keep a named pass card; a Visitor ID (VIS-00001, …) is given automatically.',
   },
 };
 
@@ -118,6 +122,7 @@ function AddForm({ kind, groups, onAdded }) {
   const { values, setValues, errors, setErrors, set } = useForm(k.empty);
   const [formError, setFormError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [photo, setPhoto] = useState(NO_PHOTO_CHANGE);
 
   async function submit(e) {
     e.preventDefault();
@@ -126,8 +131,16 @@ function AddForm({ kind, groups, onAdded }) {
     try {
       const r = await api(k.path, { method: 'POST', body: values });
       showSuccessToast(r.message, `${r.record.fullName} (${r.record[k.idKey]})`);
+      if (kind === 'faculty' && photo.file) {
+        try {
+          await syncPhoto(`${k.path}/${r.record.id}/photo`, photo);
+        } catch (err) {
+          showErrorToast('The photo was not saved', err.message);
+        }
+      }
       setValues(k.empty);
       setErrors({});
+      setPhoto(NO_PHOTO_CHANGE);
       onAdded();
     } catch (err) {
       setErrors(err.fields || {});
@@ -145,8 +158,9 @@ function AddForm({ kind, groups, onAdded }) {
         </div>
       )}
       <PersonFields kind={kind} values={values} errors={errors} set={set} groups={groups} />
+      {kind === 'faculty' && <PhotoField url={null} photo={photo} onChange={setPhoto} />}
       <div className="student-form-actions">
-        <button type="button" className="btn btn-quiet" onClick={() => { setValues(k.empty); setErrors({}); setFormError(''); }}>
+        <button type="button" className="btn btn-quiet" onClick={() => { setValues(k.empty); setErrors({}); setFormError(''); setPhoto(NO_PHOTO_CHANGE); }}>
           Clear
         </button>
         <button type="submit" className="btn btn-primary" disabled={saving}>
@@ -163,6 +177,7 @@ function Editor({ kind, record, groups, onSaved, onDelete, onClose }) {
   const { values, errors, setErrors, set } = useForm(start);
   const [formError, setFormError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [photo, setPhoto] = useState(NO_PHOTO_CHANGE);
   const active = record.status === 'active';
 
   async function run(work, toast) {
@@ -185,7 +200,17 @@ function Editor({ kind, record, groups, onSaved, onDelete, onClose }) {
       noValidate
       onSubmit={(e) => {
         e.preventDefault();
-        run(() => api(`${k.path}/${record.id}`, { method: 'PATCH', body: values }), 'Record updated');
+        run(async () => {
+          const r = await api(`${k.path}/${record.id}`, { method: 'PATCH', body: values });
+          if (kind === 'faculty') {
+            try {
+              await syncPhoto(`${k.path}/${record.id}/photo`, photo);
+            } catch (err) {
+              throw new Error(`The details were saved, but the photo was not updated. ${err.message}`);
+            }
+          }
+          return r;
+        }, 'Record updated');
       }}
     >
       {formError && (
@@ -199,6 +224,7 @@ function Editor({ kind, record, groups, onSaved, onDelete, onClose }) {
         </div>
       )}
       <PersonFields kind={kind} values={values} errors={errors} set={set} groups={groups} readOnlyId={record.visitorId} />
+      {kind === 'faculty' && <PhotoField url={record.photoUrl} photo={photo} onChange={setPhoto} note="The change is saved when you press Save changes." />}
       <div className="modal-actions">
         <button type="button" className="btn btn-quiet btn-danger btn-lg" onClick={onDelete} disabled={busy}>
           Delete
@@ -239,6 +265,7 @@ export default function PeopleRecords({ kind }) {
   const [page, setPage] = useState(1);
   const [refreshKey, setRefreshKey] = useState(0);
   const [editing, setEditing] = useState(null);
+  const [mode, setMode] = useState('manual');
   const refresh = useCallback(() => setRefreshKey((n) => n + 1), []);
 
   useEffect(() => {
@@ -295,8 +322,20 @@ export default function PeopleRecords({ kind }) {
             <h2 id={`add-${kind}-h`}>Add {k.many}</h2>
             <p className="muted">{k.intro}</p>
           </div>
+          {kind === 'faculty' && (
+            <div className="seg" role="radiogroup" aria-label="How to add faculty">
+              {[
+                ['manual', 'Enter manually'],
+                ['csv', 'Import CSV'],
+              ].map(([value, label]) => (
+                <button key={value} type="button" role="radio" aria-checked={mode === value} className={`seg-btn${mode === value ? ' is-active' : ''}`} onClick={() => setMode(value)}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
-        <AddForm kind={kind} groups={groups} onAdded={refresh} />
+        {kind === 'faculty' && mode === 'csv' ? <FacultyImport onImported={refresh} /> : <AddForm kind={kind} groups={groups} onAdded={refresh} />}
       </section>
 
       <section className="panel table-panel" aria-labelledby={`${kind}-list-h`}>
@@ -381,6 +420,7 @@ export default function PeopleRecords({ kind }) {
                   >
                     <td>
                       <button type="button" className="student-name-btn" onClick={() => setEditing(r)}>
+                        {kind === 'faculty' && <Avatar url={r.photoUrl} size={30} />}
                         {r.fullName}
                       </button>
                     </td>

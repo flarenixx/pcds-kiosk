@@ -1,5 +1,5 @@
-import { query } from './db.js';
-import { closingTimeSql } from './attendance.js';
+import { query, withTransaction } from './db.js';
+import { closingTimeSql, nextVisitorNumber } from './attendance.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -50,13 +50,85 @@ export function ensureStudentsTable() {
 
 // Faculty and visitor records and their attendance (added after students). The
 // CREATE TABLE statements are read from schema.sql, so there is one definition.
-const PEOPLE_TABLES = ['faculty_data', 'visitors_data', 'faculty_attendance', 'visitor_attendance'];
+const PEOPLE_TABLES = ['faculty_data', 'visitors_data', 'faculty_attendance', 'visitor_attendance', 'visitor_cards', 'visitor_sequence'];
 async function ensurePeopleTables() {
   const schema = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'schema.sql'), 'utf8');
   for (const table of PEOPLE_TABLES) {
     const m = schema.match(new RegExp(`CREATE TABLE IF NOT EXISTS ${table} \\([\\s\\S]*?\\) ENGINE=[^;]*;`));
     if (!m) throw new Error(`schema.sql has no ${table} table.`);
     await query(m[0]);
+  }
+}
+
+async function ensureAnonymousVisitors() {
+  const cols = await query(
+    `SELECT COLUMN_NAME AS name, IS_NULLABLE AS nullable FROM information_schema.columns
+      WHERE table_schema = DATABASE() AND table_name = 'visitor_attendance'`
+  );
+  const nullable = new Map(cols.map((c) => [c.name, c.nullable]));
+  if (!nullable.has('rfid_number')) {
+    await query('ALTER TABLE visitor_attendance ADD COLUMN rfid_number VARCHAR(32) NULL AFTER visitor_data_id');
+  }
+  if (nullable.get('visitor_data_id') === 'NO') {
+    await query('ALTER TABLE visitor_attendance MODIFY visitor_data_id BIGINT UNSIGNED NULL');
+  }
+  const index = await query(
+    `SELECT 1 FROM information_schema.statistics
+      WHERE table_schema = DATABASE() AND table_name = 'visitor_attendance' AND index_name = 'idx_visitor_attendance_card_time_in'`
+  );
+  if (!index.length) await query('CREATE INDEX idx_visitor_attendance_card_time_in ON visitor_attendance (rfid_number, time_in)');
+
+  if (!nullable.has('visitor_no')) {
+    await query('ALTER TABLE visitor_attendance ADD COLUMN visitor_no BIGINT UNSIGNED NULL AFTER rfid_number');
+  }
+  const numberIndex = await query(
+    `SELECT 1 FROM information_schema.statistics
+      WHERE table_schema = DATABASE() AND table_name = 'visitor_attendance' AND index_name = 'idx_visitor_attendance_visitor_no'`
+  );
+  if (!numberIndex.length) await query('CREATE INDEX idx_visitor_attendance_visitor_no ON visitor_attendance (visitor_no)');
+  const cardNumber = await query(
+    `SELECT 1 FROM information_schema.columns
+      WHERE table_schema = DATABASE() AND table_name = 'visitor_cards' AND column_name = 'visitor_no'`
+  );
+  if (!cardNumber.length) await query('ALTER TABLE visitor_cards ADD COLUMN visitor_no BIGINT UNSIGNED NULL');
+  await query('INSERT IGNORE INTO visitor_sequence (id, last_no) VALUES (1, 0)');
+  await numberExistingVisitors();
+}
+
+async function numberExistingVisitors() {
+  const pending = await query(
+    `SELECT rfid_number, MIN(id) AS first_id FROM visitor_attendance
+      WHERE visitor_data_id IS NULL AND visitor_no IS NULL
+      GROUP BY rfid_number, IF(rfid_number IS NULL, id, 0)
+      ORDER BY first_id`
+  );
+  if (!pending.length) return;
+  await withTransaction(async (tx) => {
+    for (const row of pending) {
+      if (!row.rfid_number) {
+        await tx.query('UPDATE visitor_attendance SET visitor_no = ? WHERE id = ?', [await nextVisitorNumber(tx), row.first_id]);
+        continue;
+      }
+      await tx.query('INSERT IGNORE INTO visitor_cards (rfid_number) VALUES (?)', [row.rfid_number]);
+      const [card] = await tx.query('SELECT visitor_no FROM visitor_cards WHERE rfid_number = ? FOR UPDATE', [row.rfid_number]);
+      const number = card && card.visitor_no ? Number(card.visitor_no) : await nextVisitorNumber(tx);
+      await tx.query('UPDATE visitor_cards SET visitor_no = ? WHERE rfid_number = ?', [number, row.rfid_number]);
+      await tx.query('UPDATE visitor_attendance SET visitor_no = ? WHERE visitor_data_id IS NULL AND rfid_number = ?', [number, row.rfid_number]);
+    }
+  });
+}
+
+async function ensurePhotoColumns() {
+  for (const table of ['students_data', 'faculty_data']) {
+    const found = await query(
+      `SELECT 1 FROM information_schema.columns
+        WHERE table_schema = DATABASE() AND table_name = ? AND column_name = 'photo_path'`,
+      [table]
+    );
+    if (!found.length) {
+      await query(`ALTER TABLE ${table} ADD COLUMN photo_path VARCHAR(255) NULL`);
+      console.log(`Added ${table}.photo_path.`);
+    }
   }
 }
 
@@ -102,6 +174,8 @@ export async function ensureSchema() {
   // Prepare the student table before migrating attendance.
   await ensureStudentsTable();
   await ensurePeopleTables();
+  await ensureAnonymousVisitors();
+  await ensurePhotoColumns();
   const hasStatus = await query("SELECT 1 FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='students_data' AND column_name='status'");
   if (!hasStatus.length) await query("ALTER TABLE students_data ADD COLUMN status ENUM('active','inactive') NOT NULL DEFAULT 'active'");
   const columns = async (table) => (await query(`SELECT COLUMN_NAME FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ?`, [table])).map((r) => r.COLUMN_NAME);

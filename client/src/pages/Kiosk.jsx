@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError, kioskKey } from '../api.js';
 import { useLiveReload } from '../live.js';
+import Avatar from '../components/Avatar.jsx';
 import { WELCOME_TEXT, GOODBYE_TEXT } from '../toast.js';
 import { categoryOf } from '../categories.js';
 import '../kiosk.css';
@@ -211,7 +212,11 @@ export default function Kiosk() {
         const line = data.message || (data.attendance.action === 'out' ? GOODBYE_TEXT : WELCOME_TEXT);
         toastId.current += 1;
         const who = data.attendance.category && data.attendance.category !== 'student' ? `${categoryOf(data.attendance.category).label} · ` : '';
-        const toast = { id: toastId.current, title: line, text: `${who}${data.attendance.studentId}` };
+        const toast = {
+          id: toastId.current,
+          title: line,
+          text: data.attendance.category === 'visitor' ? categoryOf('visitor').label : `${who}${data.attendance.studentId}`,
+        };
         // Newest goes last; when over the limit the oldest are dropped from the top.
         setToasts((list) => [...list, toast].slice(-MAX_TOASTS));
         scheduleClear(SUCCESS_MS);
@@ -443,7 +448,9 @@ export default function Kiosk() {
                   </div>
                   <div className="kiosk-idcard-body">
                     <p className="kiosk-idcard-action">{ACTION_LABEL[result.action] || ''}</p>
-                    <img className="kiosk-idcard-photo" src={LOGO_SRC} alt="" />
+                    <Avatar url={result.photoUrl} className="kiosk-idcard-photo" />
+                    {result.fullName && <p className="kiosk-idcard-name">{result.fullName}</p>}
+                    {result.category !== 'visitor' && <p className="kiosk-idcard-category">{categoryOf(result.category).label}</p>}
                     <p className="kiosk-idcard-ok">
                       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                         <path d="M5 12.5l4.5 4.5L19 7.5" />
@@ -453,7 +460,7 @@ export default function Kiosk() {
                     <p className="kiosk-idcard-time">{timeFmt.format(new Date(result.recordedAt))}</p>
                     <div className="kiosk-idcard-id">
                       <span className="kiosk-idcard-label">
-                        {result.category && result.category !== 'student' ? categoryOf(result.category).idLabel : 'ID No.'}
+                        {result.category === 'visitor' ? 'Category' : result.category && result.category !== 'student' ? categoryOf(result.category).idLabel : 'ID No.'}
                       </span>
                       <span className="kiosk-idcard-num">{result.studentId}</span>
                     </div>
